@@ -21,6 +21,10 @@ body { margin: 0; -webkit-tap-highlight-color: transparent; background: var(--bg
 .cam-head { border-radius: var(--radius); background: linear-gradient(135deg, #071328 0%, #0c1f3b 60%, #14336a 100%); color: #eef3f8; padding: 14px 16px; }
 .cam-head h1 { font-family: Georgia, serif; font-weight: 400; font-size: 26px; margin: 0; }
 .cam-head p { margin: 4px 0 0; color: #b9c7d6; font-size: 14px; }
+.net { display: inline-flex; align-items: center; gap: 7px; margin-top: 10px; padding: 5px 11px; border-radius: 999px; font-size: 13px; font-weight: 600; background: rgba(255,255,255,.12); color: #fff; }
+.net::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
+.net-on { color: #7ee2a0; } .net-weak { color: #ffd166; } .net-off { color: #ff8a80; }
+.lc-net { position: relative; z-index: 2; align-self: center; margin-top: -2px; background: rgba(0,0,0,.5); }
 .cam-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; }
 .cam-card h2 { font-size: 17px; margin: 0 0 10px; }
 .cam-label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
@@ -86,6 +90,7 @@ a { color: var(--accent); }
   <header class="cam-head">
     <h1>Vessel Camera</h1>
     <p>Tap a vessel, then keep tapping the shutter. Each picture is saved as soon as it is taken.</p>
+    <span class="net" id="net">Checking connection…</span>
   </header>
 
   <div class="cam-error" id="error" hidden></div>
@@ -146,6 +151,7 @@ a { color: var(--accent); }
       <span class="lc-spacer"></span>
       <span class="lc-title" id="lc-title"></span>
     </div>
+    <span class="net lc-net" id="lc-net"></span>
     <div class="lc-msg" id="lc-msg" hidden></div>
     <div class="lc-toast" id="lc-toast" hidden></div>
     <button class="lc-zoom" id="lc-zoom" type="button" aria-label="Zoom (tap to reset)">1×</button>
@@ -167,9 +173,9 @@ a { color: var(--accent); }
   var API_URL = 'https://script.google.com/macros/s/AKfycbwSCZgu8BQ5Y5JrBqXfAmpbE7oNHA4CYFmwU9Pht2ZrdcbowY7Jw4TbXuKrUvjkfbq-/exec';   // the Vessel Camera API web app link (ends in /exec)
   var ARCHIVE_URL = '';                         // optional: the Vessel Report Archive web app link, for the link at the bottom
   // ===========================================
-  var APP_VERSION = '2026-12-02a';
+  var APP_VERSION = '2026-12-02c';
   var STAMP_LABEL = 'CAW EMD';
-  var MAX_SIDE = 1440, JPEG_QUALITY = 0.78;   // smaller pictures upload faster on weak signal
+  var MAX_SIDE = 1280, JPEG_QUALITY = 0.72;   // smaller pictures upload faster on weak signal
   var MAX_PICS = 30;
   var $ = function (id) { return document.getElementById(id); };
   var el = function (tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -290,7 +296,7 @@ a { color: var(--accent); }
     if (c.saved) st.push(c.saved + ' saved in the archive' + (draft.savedBefore ? ' (' + draft.savedBefore + ' from before the page restarted)' : '') + '.');
     if (c.waiting) st.push(c.waiting + (navigator.onLine ? ' uploading…' : ' stored on this phone, will upload when online.'));
     if (!storageOk && c.waiting) st.push('Keep this page open until they finish uploading.');
-    if (c.waiting && timings.length) st.push('About ' + Math.round(timings.reduce(function (a, b) { return a + b; }, 0) / timings.length) + ' s per picture.');
+    if (c.waiting && (effective || timings.length)) st.push('About ' + (effective || timings.reduce(function (a, b) { return a + b; }, 0) / timings.length).toFixed(1) + ' s per picture.');
     $('batch-status').textContent = st.join(' ');
     var box = $('batch-thumbs');
     box.replaceChildren.apply(box, draft.items.map(function (it, i) {
@@ -343,10 +349,11 @@ a { color: var(--accent); }
       return row;
     }));
   }
-  var apiVersion = '';
+  var apiVersion = '', apiFail = '';
   function renderVersion() {
-    var avg = timings.length ? (timings.reduce(function (a, b) { return a + b; }, 0) / timings.length).toFixed(1) + ' s per picture' : 'no uploads yet';
-    $('ver').textContent = 'App ' + APP_VERSION + ' \u00b7 Upload link ' + (apiVersion || (teamCode() ? 'old version' : 'not checked')) + ' \u00b7 ' + avg + (lastError ? ' \u00b7 last problem: ' + lastError : '');
+    function mean(a) { return a.reduce(function (x, y) { return x + y; }, 0) / a.length; }
+    var avg = timings.length ? (effective ? effective.toFixed(1) + ' s per picture overall \u00b7 ' : '') + 'each upload ' + mean(timings).toFixed(1) + ' s' + (serverTimes.length ? ' (Google ' + mean(serverTimes).toFixed(1) + ' s, sending ' + Math.max(0, mean(timings) - mean(serverTimes)).toFixed(1) + ' s)' : '') : 'no uploads yet';
+    $('ver').textContent = 'App ' + APP_VERSION + ' \u00b7 Upload link ' + (apiVersion || (apiFail ? 'NOT REACHABLE (' + apiFail + ')' : (teamCode() ? 'checking\u2026' : 'not checked'))) + ' \u00b7 ' + avg + (lastError ? ' \u00b7 last problem: ' + lastError : '');
   }
   function renderAll() { renderBatch(); renderReports(); updateLive(); }
 
@@ -557,18 +564,35 @@ a { color: var(--accent); }
   // ---------- Uploading: one picture at a time, each added to its report straight away ----------
   function teamCode() { try { return localStorage.getItem('vc-team-code') || ''; } catch (e) { return ''; } }
   // Sends one request to the Vessel Camera API. Rejects with {network:true} when there is no connection.
+  // ---------- Connection status shown at the top and in the camera ----------
+  var netState = '';   // '', 'on', 'weak'
+  function setNet(state) { netState = state; renderNet(); }
+  function renderNet() {
+    var st = !navigator.onLine ? 'off' : (netState || 'checking');
+    var text = st === 'off' ? 'Offline \u00b7 pictures are kept on this phone'
+      : st === 'weak' ? 'Weak connection \u00b7 retrying'
+      : st === 'on' ? 'Online' : 'Checking connection\u2026';
+    ['net', 'lc-net'].forEach(function (id) {
+      var el = $(id); if (!el) return;
+      el.textContent = id === 'lc-net' && st === 'off' ? 'Offline \u00b7 saving on phone' : text;
+      el.className = 'net' + (id === 'lc-net' ? ' lc-net' : '') + (st === 'on' ? ' net-on' : st === 'weak' ? ' net-weak' : st === 'off' ? ' net-off' : '');
+    });
+  }
+  window.addEventListener('online', function () { netState = ''; renderNet(); });
+  window.addEventListener('offline', renderNet);
+
   function call(fn, arg) {
     return new Promise(function (resolve, reject) {
-      if (!navigator.onLine) return reject({ network: true });
+      if (!navigator.onLine) { renderNet(); return reject({ network: true }); }
       if (!teamCode()) return reject({ message: 'team code missing', badCode: true });
       fetch(API_URL, { method: 'POST', body: JSON.stringify({ action: fn, code: teamCode(), data: arg }), redirect: 'follow' })
         .then(function (res) { return res.text(); })
         .then(function (text) {
           var out; try { out = JSON.parse(text); } catch (e) { return reject({ message: 'The upload service did not answer properly. Check the API link in index.html.' }); }
           if (out.error) { if (out.error === 'bad code') showSetup('The team code is not correct.'); return reject({ message: out.error === 'bad code' ? 'team code not correct' : out.error, badCode: out.error === 'bad code' }); }
-          resolve(out.result);
+          setNet('on'); resolve(out.result);
         })
-        .catch(function () { reject({ network: true }); });
+        .catch(function () { setNet(navigator.onLine ? 'weak' : 'off'); reject({ network: true }); });
     });
   }
   // Next thing to upload. Until a report's row exists, its first picture goes alone (so only one row is made);
@@ -590,7 +614,8 @@ a { color: var(--accent); }
     var firstCam = r.items.filter(function (x) { return x.camera; })[0];
     return phIsoDate(new Date(firstCam ? firstCam.takenAt : r.createdAt));
   }
-  var MAX_PARALLEL = 3, active = 0, retryTimer = null, retryDelay = 1500, timings = [], lastError = '';
+  var MAX_PARALLEL = 4, active = 0, retryTimer = null, retryDelay = 1500, timings = [], serverTimes = [], lastError = '';
+  var busyStart = 0, busyDone = 0, effective = 0, lastDoneAt = 0;   // real time per picture while several upload at once
   // After a failed connection, try again soon (1.5 s, 3 s, 6 s … up to 20 s) instead of waiting a fixed 20 s.
   function scheduleRetry() {
     if (retryTimer) return;
@@ -607,6 +632,7 @@ a { color: var(--accent); }
     }
   }
   function startJob(job) {
+    if (active === 0 && Date.now() - lastDoneAt > 3000) { busyStart = Date.now(); busyDone = 0; }
     active++;
     var r = job.r, it = job.it, step;
     if (job.finish) {
@@ -621,7 +647,7 @@ a { color: var(--accent); }
         if (!b64) { it.state = 'failed'; it.error = 'the picture was removed from this phone before it could upload'; return; }
         return call('addPictureToReport', { clientId: it.id, batchId: r.id, vessel: r.vessel, subject: r.subject, preparedBy: r.by || $('by').value.trim(),
           reportDate: reportDate(r), base64: b64, title: r.vessel + ' ' + phIsoDate(when) + ' ' + phFileTime(when) + ' (' + no + ').jpg' })
-          .then(function (res) { it.state = 'saved'; it.link = res.link; it.fileId = res.id; dropImage(it.id); keep(r); timings.push((Date.now() - t0) / 1000); if (timings.length > 10) timings.shift(); lastError = ''; renderVersion(); });
+          .then(function (res) { it.state = 'saved'; it.link = res.link; it.fileId = res.id; dropImage(it.id); keep(r); timings.push((Date.now() - t0) / 1000); if (timings.length > 10) timings.shift(); if (res.ms) { serverTimes.push(res.ms / 1000); if (serverTimes.length > 10) serverTimes.shift(); } busyDone++; lastDoneAt = Date.now(); if (busyDone >= 2) effective = (Date.now() - busyStart) / 1000 / busyDone; lastError = ''; renderVersion(); });
       });
     }
     step.then(function () {
@@ -707,11 +733,12 @@ a { color: var(--accent); }
 
   function loadVessels() {
     return call('getVessels').then(function (data) {
-      apiVersion = data.apiVersion || ''; renderVersion();
+      apiVersion = data.apiVersion || 'old version'; apiFail = ''; renderVersion();
       showVessels(data.vessels || []);
       try { localStorage.setItem('vc-vessels', JSON.stringify(data.vessels || [])); } catch (e) {}
       return true;
     }).catch(function (err) {
+      apiFail = err && err.network ? (navigator.onLine ? 'link blocked or wrong' : 'no signal') : (err && err.message) || 'error'; renderVersion();
       if (err && err.badCode) return false;
       if (!$('vessels').querySelector('.cam-vessel')) {
         $('error').textContent = err && err.network ? 'No internet connection. Connect once to load the vessel list.' : 'Could not load the vessel list: ' + (err && err.message);
@@ -742,6 +769,7 @@ a { color: var(--accent); }
   $('change-code').onclick = function () { showSetup(''); };
   if (ARCHIVE_URL) { $('main-link').href = ARCHIVE_URL; $('main-link').hidden = false; }
   if (API_URL.indexOf('PASTE_') === 0) { $('error').textContent = 'Setup not finished: paste the Vessel Camera API link into index.html (API_URL).'; $('error').hidden = false; }
+  renderNet();
   if (!teamCode()) showSetup(''); else loadVessels();
 
   // Works without signal once installed: the page itself is kept on the phone.
