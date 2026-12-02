@@ -1,6 +1,6 @@
 // Keeps the Vessel Camera page on the phone so it opens even without signal.
 // Pictures themselves are stored by the page (IndexedDB) until they are uploaded.
-const CACHE = 'vessel-camera-2026-12-02a';
+const CACHE = 'vessel-camera-2026-12-02c';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
