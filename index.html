@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#0c1f3b">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -59,8 +59,10 @@ body { margin: 0; -webkit-tap-highlight-color: transparent; background: var(--bg
 a { color: var(--accent); }
 
 /* Live camera (stays open: capture, capture, capture) */
-.lc { position: fixed; inset: 0; z-index: 100; background: #000; display: flex; flex-direction: column; color: #fff; }
-.lc video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.lc { position: fixed; inset: 0; z-index: 100; background: #000; display: flex; flex-direction: column; color: #fff; overflow: hidden; touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.lc video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transform-origin: 50% 50%; }
+.lc button { touch-action: manipulation; }
+.lc-zoom { position: absolute; left: 50%; bottom: calc(118px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 2; min-width: 52px; height: 32px; padding: 0 10px; border-radius: 16px; border: 1px solid rgba(255,255,255,.6); background: rgba(0,0,0,.45); color: #ffd54a; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
 .lc-top { position: relative; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: calc(10px + env(safe-area-inset-top)) 14px 10px; background: linear-gradient(180deg, rgba(0,0,0,.6), rgba(0,0,0,0)); }
 .lc-title { font-weight: 600; font-size: 16px; text-shadow: 0 1px 3px rgba(0,0,0,.6); }
 .lc-pill { min-height: 40px; padding: 0 16px; border-radius: 999px; border: 0; background: rgba(255,255,255,.92); color: #111; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
@@ -75,7 +77,7 @@ a { color: var(--accent); }
 .lc-flash { position: absolute; inset: 0; z-index: 3; background: #fff; opacity: 0; pointer-events: none; transition: opacity .15s; }
 .lc-flash.on { opacity: .7; transition: none; }
 .lc-msg { position: relative; z-index: 2; margin: auto 20px; text-align: center; font-size: 15px; background: rgba(0,0,0,.55); border-radius: 12px; padding: 14px; }
-.lc-toast { position: absolute; left: 50%; bottom: calc(130px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 3; background: rgba(0,0,0,.7); border-radius: 999px; padding: 8px 14px; font-size: 13px; white-space: nowrap; }
+.lc-toast { position: absolute; left: 50%; bottom: calc(165px + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 3; background: rgba(0,0,0,.7); border-radius: 999px; padding: 8px 14px; font-size: 13px; white-space: nowrap; }
 [hidden] { display: none !important; }
 </style>
 </head>
@@ -135,6 +137,7 @@ a { color: var(--accent); }
   </section>
 
   <p class="cam-muted"><a id="main-link" href="#" target="_blank" rel="noopener" hidden>Open the full Vessel Report Archive</a> <button class="cam-link" id="change-code" type="button" style="color:var(--muted)">Change team code</button></p>
+  <p class="cam-muted" id="ver" style="font-size:12px"></p>
 
   <div class="lc" id="lc" hidden>
     <video id="lc-video" playsinline muted autoplay></video>
@@ -145,6 +148,7 @@ a { color: var(--accent); }
     </div>
     <div class="lc-msg" id="lc-msg" hidden></div>
     <div class="lc-toast" id="lc-toast" hidden></div>
+    <button class="lc-zoom" id="lc-zoom" type="button" aria-label="Zoom (tap to reset)">1×</button>
     <div class="lc-bottom">
       <button class="lc-last" id="lc-last" type="button" aria-label="Pictures taken"><span class="lc-count" id="lc-count" hidden>0</span></button>
       <button class="lc-shutter" id="lc-shutter" type="button" aria-label="Take picture"></button>
@@ -160,10 +164,12 @@ a { color: var(--accent); }
 <script>
 (function () {
   // ===== Settings: paste your links here =====
-  var API_URL = 'https://script.google.com/macros/s/AKfycbwSCZgu8BQ5Y5JrBqXfAmpbE7oNHA4CYFmwU9Pht2ZrdcbowY7Jw4TbXuKrUvjkfbq-/exec';   // the Vessel Camera API web app link (ends in /exec)
+  var API_URL = 'https://script.google.com/a/macros/megasardines.com/s/AKfycbzGQUvxWw-pB_6bAL5LbZemc9Tw4Wz6sR8NsnmHjtwQcjdOCSD912MN8mmwRyQdVh_SHA/exec?page=camera';   // the Vessel Camera API web app link (ends in /exec)
   var ARCHIVE_URL = '';                         // optional: the Vessel Report Archive web app link, for the link at the bottom
   // ===========================================
+  var APP_VERSION = '2026-12-02a';
   var STAMP_LABEL = 'CAW EMD';
+  var MAX_SIDE = 1440, JPEG_QUALITY = 0.78;   // smaller pictures upload faster on weak signal
   var MAX_PICS = 30;
   var $ = function (id) { return document.getElementById(id); };
   var el = function (tag, cls, text) { var e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -284,6 +290,7 @@ a { color: var(--accent); }
     if (c.saved) st.push(c.saved + ' saved in the archive' + (draft.savedBefore ? ' (' + draft.savedBefore + ' from before the page restarted)' : '') + '.');
     if (c.waiting) st.push(c.waiting + (navigator.onLine ? ' uploading…' : ' stored on this phone, will upload when online.'));
     if (!storageOk && c.waiting) st.push('Keep this page open until they finish uploading.');
+    if (c.waiting && timings.length) st.push('About ' + Math.round(timings.reduce(function (a, b) { return a + b; }, 0) / timings.length) + ' s per picture.');
     $('batch-status').textContent = st.join(' ');
     var box = $('batch-thumbs');
     box.replaceChildren.apply(box, draft.items.map(function (it, i) {
@@ -336,6 +343,11 @@ a { color: var(--accent); }
       return row;
     }));
   }
+  var apiVersion = '';
+  function renderVersion() {
+    var avg = timings.length ? (timings.reduce(function (a, b) { return a + b; }, 0) / timings.length).toFixed(1) + ' s per picture' : 'no uploads yet';
+    $('ver').textContent = 'App ' + APP_VERSION + ' \u00b7 Upload link ' + (apiVersion || (teamCode() ? 'old version' : 'not checked')) + ' \u00b7 ' + avg + (lastError ? ' \u00b7 last problem: ' + lastError : '');
+  }
   function renderAll() { renderBatch(); renderReports(); updateLive(); }
 
   // ---------- Taking and removing pictures ----------
@@ -348,7 +360,7 @@ a { color: var(--accent); }
   function savePicture(r, full, camera, takenAt) {
     var when = new Date(takenAt);
     if (camera) stamp(full, [phDateText(when), phTimeText(when), r.vessel + ' \u00b7 ' + STAMP_LABEL]);
-    var b64 = full.toDataURL('image/jpeg', 0.82).split(',')[1];
+    var b64 = full.toDataURL('image/jpeg', JPEG_QUALITY).split(',')[1];
     var small = document.createElement('canvas'), k = 240 / Math.max(full.width, full.height);
     small.width = Math.round(full.width * k); small.height = Math.round(full.height * k);
     small.getContext('2d').drawImage(full, 0, 0, small.width, small.height);
@@ -369,7 +381,7 @@ a { color: var(--accent); }
       chain = chain.then(function () {
         return loadImg(file).then(function (o) {
           var takenAt = camera ? Date.now() : (file.lastModified || Date.now());
-          var full = drawScaled(o.img, 1600);
+          var full = drawScaled(o.img, MAX_SIDE);
           URL.revokeObjectURL(o.url); o.img.src = '';
           return savePicture(r, full, camera, takenAt);
         }).catch(function () { $('error').textContent = 'One file could not be opened as a picture and was skipped.'; $('error').hidden = false; });
@@ -393,12 +405,69 @@ a { color: var(--accent); }
     $('lc-toast').textContent = text; $('lc-toast').hidden = false;
     clearTimeout(toastTimer); toastTimer = setTimeout(function () { $('lc-toast').hidden = true; }, 1400);
   }
+  // ---------- Pinch to zoom: zooms the camera picture only, never the buttons ----------
+  var zoom = 1, zoomMin = 1, zoomMax = 5, hwZoom = false, zoomPending = false, pinch = null;
+  function zoomLabel() { $('lc-zoom').textContent = (Math.round(zoom * 10) / 10).toFixed(zoom < 10 ? 1 : 0).replace('.0', '') + '×'; }
+  function setupZoom() {
+    zoom = 1; zoomMin = 1; zoomMax = 5; hwZoom = false;
+    var t = stream && stream.getVideoTracks()[0];
+    try {
+      var cap = t && t.getCapabilities ? t.getCapabilities() : {};
+      if (cap.zoom && cap.zoom.max > cap.zoom.min) {
+        hwZoom = true; zoomMin = cap.zoom.min; zoomMax = Math.min(cap.zoom.max, 10);
+        var cur = t.getSettings ? t.getSettings().zoom : null; zoom = cur || zoomMin;
+      }
+    } catch (e) {}
+    applyZoom();
+  }
+  function applyZoom() {
+    var v = $('lc-video');
+    zoomLabel();
+    if (hwZoom) {
+      v.style.transform = '';
+      if (zoomPending) return; zoomPending = true;
+      requestAnimationFrame(function () {
+        var t = stream && stream.getVideoTracks()[0];
+        if (!t) { zoomPending = false; return; }
+        t.applyConstraints({ advanced: [{ zoom: zoom }] }).catch(function () {
+          hwZoom = false; zoomMin = 1; zoomMax = 5; zoom = 1; applyZoom();   // camera refused: use digital zoom
+        }).then(function () { zoomPending = false; });
+      });
+    } else {
+      v.style.transform = zoom > 1 ? 'scale(' + zoom + ')' : '';
+    }
+  }
+  function touchDist(e) { var a = e.touches[0], b = e.touches[1]; return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); }
+  var lcEl = $('lc');
+  lcEl.addEventListener('touchstart', function (e) {
+    if (e.touches.length === 2) { e.preventDefault(); pinch = { d: touchDist(e), z: zoom }; }
+  }, { passive: false });
+  lcEl.addEventListener('touchmove', function (e) {
+    if (e.touches.length >= 2) {
+      e.preventDefault();
+      if (!pinch) pinch = { d: touchDist(e), z: zoom };
+      var z = pinch.z * touchDist(e) / pinch.d;
+      zoom = Math.max(zoomMin, Math.min(zoomMax, z)); applyZoom();
+    } else if (liveOpen) { e.preventDefault(); }
+  }, { passive: false });
+  lcEl.addEventListener('touchend', function (e) { if (e.touches.length < 2) pinch = null; });
+  // iPhone: stop Safari's own page zoom while the camera is open
+  ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (n) {
+    document.addEventListener(n, function (e) { if (liveOpen) e.preventDefault(); }, { passive: false });
+  });
+  var lastTap = 0;
+  lcEl.addEventListener('touchend', function (e) {   // no double-tap page zoom
+    var now = Date.now(); if (liveOpen && now - lastTap < 320 && e.target.tagName !== 'BUTTON') e.preventDefault(); lastTap = now;
+  }, { passive: false });
+  $('lc-zoom').onclick = function () { zoom = zoomMin; applyZoom(); };
+
   function startStream() {
     $('lc-msg').hidden = true;
     return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1440 } } })
       .then(function (s) {
         stream = s;
         var v = $('lc-video'); v.srcObject = s;
+        setupZoom();
         return v.play().catch(function () {});
       });
   }
@@ -432,10 +501,13 @@ a { color: var(--accent); }
     liveBusy = true;
     var f = $('lc-flash'); f.classList.add('on'); setTimeout(function () { f.classList.remove('on'); }, 60);
     try { if (navigator.vibrate) navigator.vibrate(25); } catch (e) {}
-    var scale = Math.min(1, 1600 / Math.max(v.videoWidth, v.videoHeight));
+    // Digital zoom: keep only the middle part that is shown on screen
+    var dz = hwZoom ? 1 : zoom;
+    var sw = v.videoWidth / dz, sh = v.videoHeight / dz, sx = (v.videoWidth - sw) / 2, sy = (v.videoHeight - sh) / 2;
+    var scale = Math.min(1, MAX_SIDE / Math.max(sw, sh));
     var c = document.createElement('canvas');
-    c.width = Math.round(v.videoWidth * scale); c.height = Math.round(v.videoHeight * scale);
-    c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+    c.width = Math.round(sw * scale); c.height = Math.round(sh * scale);
+    c.getContext('2d').drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
     var r = draft;
     setTimeout(function () {
       savePicture(r, c, true, Date.now()).then(function () { liveBusy = false; }, function () { liveBusy = false; });
@@ -518,7 +590,7 @@ a { color: var(--accent); }
     var firstCam = r.items.filter(function (x) { return x.camera; })[0];
     return phIsoDate(new Date(firstCam ? firstCam.takenAt : r.createdAt));
   }
-  var MAX_PARALLEL = 3, active = 0, retryTimer = null, retryDelay = 1500;
+  var MAX_PARALLEL = 3, active = 0, retryTimer = null, retryDelay = 1500, timings = [], lastError = '';
   // After a failed connection, try again soon (1.5 s, 3 s, 6 s … up to 20 s) instead of waiting a fixed 20 s.
   function scheduleRetry() {
     if (retryTimer) return;
@@ -543,12 +615,13 @@ a { color: var(--accent); }
         .then(function () { r.finished = true; forget(r); }, function (err) { r.finishing = false; throw err; });
     } else {
       it.state = 'uploading'; renderAll();
+      var t0 = Date.now();
       var when = new Date(it.takenAt), no = r.items.indexOf(it) + 1 + (r.savedBefore || 0);
       step = getImage(it.id).then(function (b64) {
         if (!b64) { it.state = 'failed'; it.error = 'the picture was removed from this phone before it could upload'; return; }
         return call('addPictureToReport', { clientId: it.id, batchId: r.id, vessel: r.vessel, subject: r.subject, preparedBy: r.by || $('by').value.trim(),
           reportDate: reportDate(r), base64: b64, title: r.vessel + ' ' + phIsoDate(when) + ' ' + phFileTime(when) + ' (' + no + ').jpg' })
-          .then(function (res) { it.state = 'saved'; it.link = res.link; it.fileId = res.id; dropImage(it.id); keep(r); });
+          .then(function (res) { it.state = 'saved'; it.link = res.link; it.fileId = res.id; dropImage(it.id); keep(r); timings.push((Date.now() - t0) / 1000); if (timings.length > 10) timings.shift(); lastError = ''; renderVersion(); });
       });
     }
     step.then(function () {
@@ -560,6 +633,8 @@ a { color: var(--accent); }
         else { it.state = 'failed'; it.error = (err && err.message) || 'unknown error'; if (/auth|authoriz|permission|login|session/i.test(it.error)) it.error += ' (reload this page; the pictures are kept)'; }
         keep(r);
       }
+      lastError = err && err.network ? 'connection failed, retrying' : ((err && err.message) || 'error');
+      renderVersion();
       if (err && err.network) { renderAll(); scheduleRetry(); } else runQueue();
     });
   }
@@ -632,6 +707,7 @@ a { color: var(--accent); }
 
   function loadVessels() {
     return call('getVessels').then(function (data) {
+      apiVersion = data.apiVersion || ''; renderVersion();
       showVessels(data.vessels || []);
       try { localStorage.setItem('vc-vessels', JSON.stringify(data.vessels || [])); } catch (e) {}
       return true;
@@ -654,6 +730,7 @@ a { color: var(--accent); }
     try { localStorage.setItem('vc-team-code', code); } catch (e) {}
     $('setup-msg').textContent = 'Checking\u2026';
     call('getVessels').then(function (data) {
+      apiVersion = data.apiVersion || ''; renderVersion();
       showVessels(data.vessels || []);
       try { localStorage.setItem('vc-vessels', JSON.stringify(data.vessels || [])); } catch (e) {}
       $('setup').hidden = true; $('setup-code').value = ''; renderAll(); runQueue();
@@ -668,7 +745,8 @@ a { color: var(--accent); }
   if (!teamCode()) showSetup(''); else loadVessels();
 
   // Works without signal once installed: the page itself is kept on the phone.
-  if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js'); } catch (e) {} }
+  if ('serviceWorker' in navigator) { try { navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (reg) { reg.update(); }); } catch (e) {} }
+  renderVersion();
   renderAll();
 })();
 </script>
